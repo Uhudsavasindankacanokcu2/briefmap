@@ -1,0 +1,45 @@
+name: briefmap impact
+description: Compute call-graph blast radius and flag uncovered complex logic changes on pull requests
+branding:
+  icon: map
+  color: blue
+
+inputs:
+  git-ref:
+    description: Git diff range to inspect (defaults to HEAD~1..HEAD on push/PR)
+    default: "HEAD~1..HEAD"
+  depth:
+    description: Reverse caller traversal depth
+    default: "2"
+  fail-on-uncovered:
+    description: Fail the step if modified branching logic has zero covering test
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+      with:
+        go-version: "1.24"
+        cache: false
+    - name: Build and run briefmap impact
+      shell: bash
+      run: |
+        set -eu
+        go build -trimpath -o /tmp/briefmap "${{ github.action_path }}/cmd/briefmap"
+        ARGS=(impact --depth "${{ inputs.depth }}")
+        if [ "${{ inputs.fail-on-uncovered }}" = "true" ]; then
+          ARGS+=(--fail-on-uncovered)
+        fi
+        ARGS+=("${{ inputs.git-ref }}")
+        OUT="$(/tmp/briefmap "${ARGS[@]}" 2>&1)" || STATUS=$?
+        echo "$OUT"
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          {
+            echo "## briefmap blast radius (\`${{ inputs.git-ref }}\`)"
+            echo '```text'
+            echo "$OUT"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+        fi
+        exit "${STATUS:-0}"

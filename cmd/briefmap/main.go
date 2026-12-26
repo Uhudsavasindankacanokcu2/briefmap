@@ -14,13 +14,14 @@ import (
 	"strings"
 
 	"github.com/Uhudsavasindankacanokcu2/briefmap/internal/bench"
+	"github.com/Uhudsavasindankacanokcu2/briefmap/internal/cache"
 	"github.com/Uhudsavasindankacanokcu2/briefmap/internal/graph"
 	"github.com/Uhudsavasindankacanokcu2/briefmap/internal/mcp"
 	"github.com/Uhudsavasindankacanokcu2/briefmap/internal/slice"
 )
 
 var (
-	version = "v1.0.0"
+	version = "v1.1.0"
 	commit  = "dev"
 )
 
@@ -36,12 +37,18 @@ func main() {
 	switch sub {
 	case "slice":
 		err = runSlice(args)
+	case "diff":
+		err = runDiff(args)
 	case "trace":
 		err = runTrace(args)
 	case "impact":
 		err = runImpact(args)
 	case "map":
 		err = runMap(args)
+	case "hook":
+		err = runHook(args)
+	case "cache":
+		err = runCache(args)
 	case "bench":
 		err = runBench(args)
 	case "mcp":
@@ -67,10 +74,13 @@ func printUsage() {
 	fmt.Println(`briefmap — surgical call-graph context slicer and blast-radius engine
 
 Usage:
-  briefmap slice <query|symbol|file:line> [--dir .] [--budget 4000] [--format md|xml|json]
+  briefmap slice <query|symbol|file:line> [--dir .] [--budget 4000] [--format md|xml|json] [--no-cache]
+  briefmap diff [git-ref]                 [--dir .] [--staged] [--budget 4000] [--format md|xml|json]
   briefmap trace [file|-]                 [--dir .] [--budget 4000] [--format md|xml|json]
   briefmap impact [git-ref]               [--dir .] [--staged] [--symbol NAME] [--depth 2] [--fail-on-uncovered] [--json]
-  briefmap map                            [--dir .] [--budget 2000] [--json]
+  briefmap map                            [--dir .] [--budget 2000] [--json] [--no-cache]
+  briefmap hook [session-start]           [--dir .] [--budget 1500] [--json-hook]
+  briefmap cache [stats|clear]            [--dir .]
   briefmap bench                          [--dir .] [--budget 4000] [--max-cases 25] [--json]
   briefmap mcp                            [--dir .]
   briefmap test
@@ -82,6 +92,7 @@ func runSlice(args []string) error {
 	dir := fs.String("dir", ".", "repository root")
 	budget := fs.Int("budget", 4000, "token budget")
 	format := fs.String("format", "md", "output format: md, xml, json")
+	noCache := fs.Bool("no-cache", false, "bypass incremental index cache")
 	reordered := reorderFlags(args, map[string]bool{"dir": true, "budget": true, "format": true})
 	if err := fs.Parse(reordered); err != nil {
 		return err
@@ -90,7 +101,7 @@ func runSlice(args []string) error {
 	if query == "" {
 		return fmt.Errorf("slice requires a query, symbol name, or file:line anchor")
 	}
-	g, err := graph.Build(*dir)
+	g, err := graph.BuildWithOptions(*dir, !*noCache && os.Getenv("BRIEFMAP_NO_CACHE") != "1")
 	if err != nil {
 		return err
 	}
@@ -105,6 +116,122 @@ func runSlice(args []string) error {
 		fmt.Print(slice.RenderMarkdown(pkt))
 	}
 	return nil
+}
+
+func runDiff(args []string) error {
+	fs := flag.NewFlagSet("diff", flag.ContinueOnError)
+	dir := fs.String("dir", ".", "repository root")
+	staged := fs.Bool("staged", false, "slice staged git diff")
+	budget := fs.Int("budget", 4000, "token budget")
+	format := fs.String("format", "md", "output format: md, xml, json")
+	noCache := fs.Bool("no-cache", false, "bypass incremental index cache")
+	reordered := reorderFlags(args, map[string]bool{"dir": true, "budget": true, "format": true})
+	if err := fs.Parse(reordered); err != nil {
+		return err
+	}
+	g, err := graph.BuildWithOptions(*dir, !*noCache && os.Getenv("BRIEFMAP_NO_CACHE") != "1")
+	if err != nil {
+		return err
+	}
+	gitArgs := []string{"-C", *dir, "diff", "--unified=2"}
+	label := "working-tree diff"
+	if *staged {
+		gitArgs = append(gitArgs, "--cached")
+		label = "staged diff"
+	} else if fs.NArg() > 0 {
+		gitArgs = append(gitArgs, fs.Arg(0))
+		label = "diff " + fs.Arg(0)
+	}
+	out, err := exec.Command("git", gitArgs...).Output()
+	if err != nil {
+		return fmt.Errorf("git diff failed: %w", err)
+	}
+	dp := slice.BuildDiffPacket(g, label, string(out), *budget)
+	switch *format {
+	case "json":
+		raw, _ := json.MarshalIndent(dp, "", "  ")
+		fmt.Println(string(raw))
+	case "xml":
+		fmt.Print(slice.RenderXML(dp.Packet))
+	default:
+		fmt.Print(slice.RenderDiffMarkdown(dp))
+	}
+	return nil
+}
+
+func runHook(args []string) error {
+	fs := flag.NewFlagSet("hook", flag.ContinueOnError)
+	dir := fs.String("dir", ".", "repository root")
+	budget := fs.Int("budget", 1500, "skeleton token budget")
+	jsonHook := fs.Bool("json-hook", false, "force hookSpecificOutput JSON wrapper")
+	reordered := reorderFlags(args, map[string]bool{"dir": true, "budget": true})
+	if err := fs.Parse(reordered); err != nil {
+		return err
+	}
+	targetDir := *dir
+	if targetDir == "." {
+		if envDir := strings.TrimSpace(os.Getenv("CLAUDE_PROJECT_DIR")); envDir != "" {
+			targetDir = envDir
+		} else if envDir := strings.TrimSpace(os.Getenv("CURSOR_PROJECT_DIR")); envDir != "" {
+			targetDir = envDir
+		}
+	}
+	g, err := graph.Build(targetDir)
+	if err != nil || g.Index.TotalFiles == 0 {
+		// Fail open on non-code directories so agent session startup never breaks.
+		return nil
+	}
+	text, _, _ := slice.BuildRepoMap(g, *budget)
+	if os.Getenv("CURSOR_VERSION") != "" {
+		raw, _ := json.Marshal(map[string]any{"additional_context": text})
+		fmt.Println(string(raw))
+		return nil
+	}
+	if *jsonHook || os.Getenv("PLUGIN_DATA") != "" || os.Getenv("COPILOT_PLUGIN_DATA") != "" || os.Getenv("CODEBUDDY_PLUGIN_ROOT") != "" {
+		raw, _ := json.Marshal(map[string]any{
+			"hookSpecificOutput": map[string]any{
+				"hookEventName":     "SessionStart",
+				"additionalContext": text,
+			},
+		})
+		fmt.Println(string(raw))
+		return nil
+	}
+	fmt.Print(text)
+	return nil
+}
+
+func runCache(args []string) error {
+	fs := flag.NewFlagSet("cache", flag.ContinueOnError)
+	dir := fs.String("dir", ".", "repository root")
+	reordered := reorderFlags(args, map[string]bool{"dir": true})
+	if err := fs.Parse(reordered); err != nil {
+		return err
+	}
+	action := "stats"
+	if fs.NArg() > 0 {
+		action = fs.Arg(0)
+	}
+	switch action {
+	case "clear":
+		p, removed, err := cache.Clear(*dir)
+		if err != nil {
+			return err
+		}
+		if removed {
+			fmt.Printf("briefmap cache: cleared %s\n", p)
+		} else {
+			fmt.Printf("briefmap cache: nothing to clear (%s)\n", p)
+		}
+		return nil
+	default:
+		st, err := cache.Inspect(*dir)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("briefmap cache: exists=%v entries=%d size=%d bytes path=%s\n", st.Exists, st.Entries, st.SizeBytes, st.Path)
+		return nil
+	}
 }
 
 func runTrace(args []string) error {
@@ -215,11 +342,12 @@ func runMap(args []string) error {
 	dir := fs.String("dir", ".", "repository root")
 	budget := fs.Int("budget", 2000, "token budget")
 	asJSON := fs.Bool("json", false, "output JSON")
+	noCache := fs.Bool("no-cache", false, "bypass incremental index cache")
 	reordered := reorderFlags(args, map[string]bool{"dir": true, "budget": true})
 	if err := fs.Parse(reordered); err != nil {
 		return err
 	}
-	g, err := graph.Build(*dir)
+	g, err := graph.BuildWithOptions(*dir, !*noCache && os.Getenv("BRIEFMAP_NO_CACHE") != "1")
 	if err != nil {
 		return err
 	}
@@ -439,6 +567,41 @@ func HandleRequest(tok string) int {
         return 0
     return len(items)
 `,
+		"src/main/java/AuthService.java": `package app;
+
+public class AuthService {
+    public boolean checkRole(String role) {
+        if (role == null || role.isEmpty()) {
+            return false;
+        }
+        return isAdmin(role);
+    }
+
+    private boolean isAdmin(String role) {
+        return role.equals("admin");
+    }
+}
+`,
+		"src/main/kotlin/Router.kt": `package app
+
+class Router {
+    fun route(role: String): Int {
+        if (checkRole(role)) {
+            return 200
+        }
+        return 403
+    }
+}
+`,
+		"lib/ledger.rb": `class Ledger
+  def post_entry(amount)
+    if amount <= 0
+      return false
+    end
+    true
+  end
+end
+`,
 	}
 
 	for rel, content := range files {
@@ -451,13 +614,19 @@ func HandleRequest(tok string) int {
 		}
 	}
 
-	g, err := graph.Build(tmp)
+	g, err := graph.BuildWithOptions(tmp, true)
 	if err != nil {
 		return err
 	}
-	if g.Index.TotalFiles != 6 {
-		return fmt.Errorf("expected 6 files, got %d", g.Index.TotalFiles)
+	if g.Index.TotalFiles != 9 {
+		return fmt.Errorf("expected 9 files, got %d", g.Index.TotalFiles)
 	}
+	// Verify warm incremental cache reload preserves symbols and raw lines.
+	gWarm, err := graph.BuildWithOptions(tmp, true)
+	if err != nil || len(gWarm.Index.Symbols) != len(g.Index.Symbols) {
+		return fmt.Errorf("warm cache reload mismatch")
+	}
+	_, _, _ = cache.Clear(tmp)
 
 	ranked := g.QueryRank("VerifyToken", 10)
 	pkt := slice.BuildSlice(g, "VerifyToken", ranked, 1200)
@@ -468,9 +637,20 @@ func HandleRequest(tok string) int {
 		return fmt.Errorf("expected caller/callee neighbors for VerifyToken")
 	}
 
-	frames := g.ParseTrace("panic: bad token\n\t/srv/app/auth/token.go:9 +0x1a\n")
-	if len(frames) != 1 || frames[0].RepoFile != "auth/token.go" {
-		return fmt.Errorf("trace parser failed to resolve auth/token.go")
+	// Verify Java/Kotlin call edge and JVM stack frame parsing.
+	if len(g.SymbolsByNm["checkRole"]) == 0 || len(g.Callers[g.SymbolsByNm["checkRole"][0]]) == 0 {
+		return fmt.Errorf("expected Kotlin Router.route calling Java AuthService.checkRole")
+	}
+	frames := g.ParseTrace("panic: bad token\n\t/srv/app/auth/token.go:9 +0x1a\n\tat app.AuthService.checkRole(AuthService.java:6)\n")
+	if len(frames) != 2 {
+		return fmt.Errorf("trace parser expected 2 frames (Go + JVM), got %d", len(frames))
+	}
+
+	// Verify diff review slicer.
+	rawDiff := "--- a/auth/token.go\n+++ b/auth/token.go\n@@ -4,3 +4,4 @@ func VerifyToken\n func VerifyToken(raw string) bool {\n+\t// audit\n"
+	dp := slice.BuildDiffPacket(g, "test-diff", rawDiff, 1600)
+	if len(dp.Focal) == 0 || dp.Focal[0].Symbol.Name != "VerifyToken" {
+		return fmt.Errorf("diff packet did not isolate VerifyToken")
 	}
 
 	chargeIDs := g.SymbolsByNm["charge_invoice"]
@@ -487,10 +667,10 @@ func HandleRequest(tok string) int {
 	if err := mcp.Serve(tmp, version, in, &out); err != nil {
 		return fmt.Errorf("mcp self-test failed: %w", err)
 	}
-	if !strings.Contains(out.String(), "briefmap_slice") || !strings.Contains(out.String(), "VerifyToken") {
+	if !strings.Contains(out.String(), "briefmap_diff") || !strings.Contains(out.String(), "VerifyToken") {
 		return fmt.Errorf("mcp output missing expected tools/symbols")
 	}
 
-	fmt.Printf("briefmap test: PASS (6 polyglot files, call-graph slice, trace localize, impact uncovered-branch, MCP round-trip)\n")
+	fmt.Printf("briefmap test: PASS (9 polyglot files incl. Java/Kotlin/Ruby, incremental cache, diff slicer, Go+JVM trace, impact uncovered-branch, MCP round-trip)\n")
 	return nil
 }

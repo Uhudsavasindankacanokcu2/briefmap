@@ -27,8 +27,17 @@ var (
 	reCFunc      = regexp.MustCompile(`^(?:static\s+|inline\s+|extern\s+|const\s+|unsigned\s+|struct\s+)*[A-Za-z_][A-Za-z0-9_:*&<> ]+\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^;]*\)\s*\{?\s*$`)
 	reCStruct    = regexp.MustCompile(`^\s*(?:typedef\s+)?(struct|class|enum)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{`)
 
+	reOOImport   = regexp.MustCompile(`^\s*(?:import|using|use)\s+([^;{\n]+)`)
+	reOOType     = regexp.MustCompile(`^\s*(?:(?:public|private|protected|internal|open|abstract|final|sealed|static|data|value|partial)\s+)*(class|interface|enum|record|object|struct|protocol|trait)\s+([A-Za-z_][A-Za-z0-9_]*)`)
+	reKtSwiftFn  = regexp.MustCompile(`^\s*(?:(?:public|private|protected|internal|open|override|suspend|inline|static|final|mutating|async)\s+)*(?:fun|func|function)\s+(?:<[^>]+>\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
+	reJavaCSMeth = regexp.MustCompile(`^\s*(?:(?:public|private|protected|internal|static|final|abstract|override|virtual|async|synchronized)\s+)+[A-Za-z_][A-Za-z0-9_<>\[\],.? ]*\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^;]*\)\s*(?:throws\s+[A-Za-z0-9_., ]+)?\{`)
+
+	reRubyReq    = regexp.MustCompile(`^\s*require(?:_relative)?\s+["']([^"']+)["']`)
+	reRubyType   = regexp.MustCompile(`^(\s*)(class|module)\s+([A-Za-z_][A-Za-z0-9_:]*)`)
+	reRubyDef    = regexp.MustCompile(`^(\s*)def\s+(?:self\.)?([A-Za-z_][A-Za-z0-9_!?=]*)`)
+
 	reCallIdent  = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
-	reBranchWord = regexp.MustCompile(`\b(if|else\s+if|elif|for|while|match|switch|case|catch)\b|&&|\|\|`)
+	reBranchWord = regexp.MustCompile(`\b(if|else\s+if|elif|elsif|unless|for|while|until|match|switch|case|when|catch)\b|&&|\|\|`)
 )
 
 var commonKeywords = map[string]bool{
@@ -563,4 +572,204 @@ func leadingCommentDoc(lines []string, idx int, prefix string) string {
 		return doc[:137] + "..."
 	}
 	return doc
+}
+
+func parseBraceOO(node *model.FileNode, lines []string) {
+	braceDepth := 0
+	currentType := ""
+	typeDepth := 0
+	pendingTestAttr := false
+
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
+		trim := strings.TrimSpace(line)
+		if trim == "" || strings.HasPrefix(trim, "//") || strings.HasPrefix(trim, "*") {
+			continue
+		}
+		if strings.HasPrefix(trim, "@Test") || strings.HasPrefix(trim, "[Test") || strings.HasPrefix(trim, "[Fact") {
+			pendingTestAttr = true
+			continue
+		}
+		if m := reOOImport.FindStringSubmatch(line); m != nil {
+			node.Imports = append(node.Imports, strings.TrimSpace(m[1]))
+			continue
+		}
+		if m := reOOType.FindStringSubmatch(line); m != nil {
+			kw := m[1]
+			name := m[2]
+			end := findBraceBlockEnd(lines, i)
+			kind := model.KindClass
+			switch kw {
+			case "interface", "protocol":
+				kind = model.KindInterface
+			case "enum":
+				kind = model.KindEnum
+			case "struct", "record":
+				kind = model.KindStruct
+			case "trait":
+				kind = model.KindTrait
+			}
+			exported := !strings.Contains(trim, "private ")
+			body := sliceLines(lines, i+1, end+1)
+			node.Symbols = append(node.Symbols, model.Symbol{
+				ID:        makeSymbolID(node.Path, "", name, i+1),
+				Name:      name,
+				Kind:      kind,
+				File:      node.Path,
+				Lang:      node.Lang,
+				StartLine: i + 1,
+				EndLine:   end + 1,
+				Signature: cleanSignature(trim),
+				Doc:       leadingCommentDoc(lines, i, "//"),
+				Exported:  exported,
+				IsTest:    node.IsTest,
+				TokenEst:  scanner.EstimateTokens(body),
+			})
+			currentType = name
+			typeDepth = braceDepth + 1
+			pendingTestAttr = false
+		} else if m := reKtSwiftFn.FindStringSubmatch(line); m != nil {
+			name := m[1]
+			if !commonKeywords[name] {
+				addOOMethod(node, lines, i, name, trim, currentType, braceDepth >= typeDepth, pendingTestAttr)
+			}
+			pendingTestAttr = false
+		} else if m := reJavaCSMeth.FindStringSubmatch(line); m != nil {
+			name := m[1]
+			if !commonKeywords[name] {
+				addOOMethod(node, lines, i, name, trim, currentType, braceDepth >= typeDepth, pendingTestAttr)
+			}
+			pendingTestAttr = false
+		} else if !strings.HasPrefix(trim, "@") && !strings.HasPrefix(trim, "[") {
+			pendingTestAttr = false
+		}
+
+		braceDepth += netBraces(line)
+		if braceDepth < 0 {
+			braceDepth = 0
+		}
+		if currentType != "" && braceDepth < typeDepth {
+			currentType = ""
+		}
+	}
+}
+
+func addOOMethod(node *model.FileNode, lines []string, idx int, name, trim, currentType string, inType, pendingTest bool) {
+	end := findBraceBlockEnd(lines, idx)
+	kind := model.KindFunc
+	recv := ""
+	if currentType != "" && inType {
+		kind = model.KindMethod
+		recv = currentType
+	}
+	body := sliceLines(lines, idx+1, end+1)
+	branches, calls := scanBranchesAndCalls(body, name)
+	isTest := node.IsTest || pendingTest || strings.HasPrefix(strings.ToLower(name), "test")
+	exported := !strings.Contains(trim, "private ")
+	node.Symbols = append(node.Symbols, model.Symbol{
+		ID:        makeSymbolID(node.Path, recv, name, idx+1),
+		Name:      name,
+		Kind:      kind,
+		Receiver:  recv,
+		File:      node.Path,
+		Lang:      node.Lang,
+		StartLine: idx + 1,
+		EndLine:   end + 1,
+		Signature: cleanSignature(trim),
+		Doc:       leadingCommentDoc(lines, idx, "//"),
+		Branches:  branches,
+		Exported:  exported,
+		IsTest:    isTest,
+		Calls:     calls,
+		TokenEst:  scanner.EstimateTokens(body),
+	})
+}
+
+func parseRuby(node *model.FileNode, lines []string) {
+	currentClass := ""
+	classIndent := -1
+
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
+		trim := strings.TrimSpace(line)
+		if trim == "" || strings.HasPrefix(trim, "#") {
+			continue
+		}
+		indent := countIndent(line)
+		if currentClass != "" && trim == "end" && indent <= classIndent {
+			currentClass = ""
+			classIndent = -1
+			continue
+		}
+		if m := reRubyReq.FindStringSubmatch(line); m != nil {
+			node.Imports = append(node.Imports, m[1])
+			continue
+		}
+		if m := reRubyType.FindStringSubmatch(line); m != nil {
+			name := m[3]
+			end := findRubyEnd(lines, i, len(m[1]))
+			body := sliceLines(lines, i+1, end+1)
+			currentClass = name
+			classIndent = len(m[1])
+			node.Symbols = append(node.Symbols, model.Symbol{
+				ID:        makeSymbolID(node.Path, "", name, i+1),
+				Name:      name,
+				Kind:      model.KindClass,
+				File:      node.Path,
+				Lang:      "ruby",
+				StartLine: i + 1,
+				EndLine:   end + 1,
+				Signature: cleanSignature(trim),
+				Doc:       leadingCommentDoc(lines, i, "#"),
+				Exported:  true,
+				IsTest:    node.IsTest,
+				TokenEst:  scanner.EstimateTokens(body),
+			})
+			continue
+		}
+		if m := reRubyDef.FindStringSubmatch(line); m != nil {
+			defIndent := len(m[1])
+			name := m[2]
+			end := findRubyEnd(lines, i, defIndent)
+			kind := model.KindFunc
+			recv := ""
+			if currentClass != "" && defIndent > classIndent {
+				kind = model.KindMethod
+				recv = currentClass
+			}
+			body := sliceLines(lines, i+1, end+1)
+			branches, calls := scanBranchesAndCalls(body, name)
+			node.Symbols = append(node.Symbols, model.Symbol{
+				ID:        makeSymbolID(node.Path, recv, name, i+1),
+				Name:      name,
+				Kind:      kind,
+				Receiver:  recv,
+				File:      node.Path,
+				Lang:      "ruby",
+				StartLine: i + 1,
+				EndLine:   end + 1,
+				Signature: cleanSignature(trim),
+				Doc:       leadingCommentDoc(lines, i, "#"),
+				Branches:  branches,
+				Exported:  !strings.HasPrefix(name, "_"),
+				IsTest:    node.IsTest || strings.HasPrefix(name, "test_"),
+				Calls:     calls,
+				TokenEst:  scanner.EstimateTokens(body),
+			})
+		}
+	}
+}
+
+func findRubyEnd(lines []string, start, baseIndent int) int {
+	limit := start + 400
+	if limit > len(lines) {
+		limit = len(lines)
+	}
+	for i := start + 1; i < limit; i++ {
+		trim := strings.TrimSpace(lines[i])
+		if trim == "end" && countIndent(lines[i]) <= baseIndent {
+			return i
+		}
+	}
+	return start
 }

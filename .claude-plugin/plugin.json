@@ -1,6 +1,6 @@
 {
   "name": "briefmap",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Surgical call-graph context slicer, stack-trace localizer, and blast-radius analyzer for AI coding agents and humans.",
   "author": {
     "name": "Berkan Sal",

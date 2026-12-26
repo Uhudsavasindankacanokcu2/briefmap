@@ -27,6 +27,12 @@ var (
 	reJSFrame = regexp.MustCompile(`(?:at\s+([A-Za-z0-9_.$<>]+)\s+\()?([A-Za-z0-9_./\\-]+\.(?:ts|tsx|js|jsx|mjs|cjs)):(\d+)`)
 	// C/C++: "src/parser.c:91"
 	reCFrame = regexp.MustCompile(`([A-Za-z0-9_./\\-]+\.(?:c|h|cc|cpp|hpp)):(\d+)`)
+	// JVM (Java / Kotlin): "at com.app.Auth.verify(Auth.java:42)"
+	reJVMFrame = regexp.MustCompile(`(?:at\s+([A-Za-z0-9_.$]+)\s*)?\(([A-Za-z0-9_./\\-]+\.(?:java|kt|kts)):(\d+)\)`)
+	// C#: "in /src/Auth.cs:line 88"
+	reCSFrame = regexp.MustCompile(`([A-Za-z0-9_./\\-]+\.cs):line\s+(\d+)`)
+	// Swift / Ruby / PHP: "app/auth.rb:12:in" or "Auth.php(45)"
+	reOtherFrame = regexp.MustCompile(`([A-Za-z0-9_./\\-]+\.(?:swift|rb|php))(?::|\()(\d+)`)
 )
 
 // ParseTrace extracts repository-matching stack frames from Go, Rust, Python, JS/TS, or C/C++ traces.
@@ -83,6 +89,21 @@ func (g *Graph) ParseTrace(traceText string) []TraceFrame {
 			addFrame(m[1], ln, "")
 			continue
 		}
+		if m := reJVMFrame.FindStringSubmatch(line); m != nil {
+			ln, _ := strconv.Atoi(m[3])
+			addFrame(m[2], ln, m[1])
+			continue
+		}
+		if m := reCSFrame.FindStringSubmatch(line); m != nil {
+			ln, _ := strconv.Atoi(m[2])
+			addFrame(m[1], ln, "")
+			continue
+		}
+		if m := reOtherFrame.FindStringSubmatch(line); m != nil {
+			ln, _ := strconv.Atoi(m[2])
+			addFrame(m[1], ln, "")
+			continue
+		}
 	}
 	return frames
 }
@@ -94,7 +115,7 @@ func (g *Graph) matchRepoFile(norm string) string {
 	}
 	best := ""
 	for p := range g.Index.FileByPath {
-		if strings.HasSuffix(norm, "/"+p) || norm == p {
+		if strings.HasSuffix(norm, "/"+p) || norm == p || filepath.Base(p) == norm {
 			if len(p) > len(best) {
 				best = p
 			}

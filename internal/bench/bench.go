@@ -32,6 +32,7 @@ type Report struct {
 	TotalSymbols    int          `json:"total_symbols"`
 	TotalTokens     int          `json:"total_tokens"`
 	IndexMs         float64      `json:"index_ms"`
+	WarmIndexMs     float64      `json:"warm_index_ms"`
 	CasesRun        int          `json:"cases_run"`
 	Budget          int          `json:"budget"`
 	MedianFullToks  int          `json:"median_full_tokens"`
@@ -52,11 +53,17 @@ func Run(root string, budget, maxCases int) (*Report, error) {
 		maxCases = 25
 	}
 	t0 := time.Now()
-	g, err := graph.Build(root)
+	g, err := graph.BuildWithOptions(root, false)
 	if err != nil {
 		return nil, err
 	}
 	indexMs := float64(time.Since(t0).Microseconds()) / 1000.0
+
+	// Populate incremental cache then time a warm indexed pass.
+	_, _ = graph.BuildWithOptions(root, true)
+	tw := time.Now()
+	_, _ = graph.BuildWithOptions(root, true)
+	warmMs := float64(time.Since(tw).Microseconds()) / 1000.0
 
 	// Pick non-test functions/methods with at least 1 non-test caller, ordered by caller fan-in.
 	var cands []model.Symbol
@@ -88,6 +95,7 @@ func Run(root string, budget, maxCases int) (*Report, error) {
 		TotalSymbols: len(g.Index.Symbols),
 		TotalTokens:  g.Index.TotalTokens,
 		IndexMs:      round2(indexMs),
+		WarmIndexMs:  round2(warmMs),
 		Budget:       budget,
 	}
 
@@ -192,8 +200,8 @@ func RenderScoreboard(r *Report) string {
 		bar, slicePct, r.MedianSliceToks, r.MedianSavedPct)
 	fmt.Fprintf(&b, "  1-hop caller recall     %.1f%%  (%d focal cases @ budget %d)\n",
 		r.CallerRecallPct, r.CasesRun, r.Budget)
-	fmt.Fprintf(&b, "  Index / slice latency   %.1f ms index · %.2f ms median slice\n",
-		r.IndexMs, r.MedianSliceMs)
+	fmt.Fprintf(&b, "  Index / slice latency   %.1f ms cold · %.1f ms warm · %.2f ms median slice\n",
+		r.IndexMs, r.WarmIndexMs, r.MedianSliceMs)
 	return b.String()
 }
 

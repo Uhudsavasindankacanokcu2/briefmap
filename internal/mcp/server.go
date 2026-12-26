@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os/exec"
 	"strconv"
 	"strings"
 
@@ -127,6 +128,19 @@ func HandleRequest(root, version string, req rpcRequest) rpcResponse {
 						},
 					},
 				},
+				{
+					"name":        "briefmap_diff",
+					"description": "Build a token-budgeted code-review slice from uncommitted changes, staged diff, or a git ref range with 1-hop callers and uncovered-branch alerts.",
+					"inputSchema": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"git_ref": map[string]any{"type": "string", "description": "Optional git diff range (e.g. main..HEAD)"},
+							"staged":  map[string]any{"type": "boolean", "description": "Use staged git diff (--cached)"},
+							"budget":  map[string]any{"type": "integer", "description": "Maximum token budget (default 4000)"},
+							"dir":     map[string]any{"type": "string"},
+						},
+					},
+				},
 			},
 		}
 	case "tools/call":
@@ -211,6 +225,20 @@ func callTool(g *graph.Graph, name string, args map[string]any) (string, error) 
 		b := intArg(args, "budget", 2000)
 		text, _, _ := slice.BuildRepoMap(g, b)
 		return text, nil
+
+	case "briefmap_diff":
+		gitArgs := []string{"-C", g.Index.Root, "diff", "--unified=2"}
+		if staged, ok := args["staged"].(bool); ok && staged {
+			gitArgs = append(gitArgs, "--cached")
+		} else if ref, ok := args["git_ref"].(string); ok && strings.TrimSpace(ref) != "" {
+			gitArgs = append(gitArgs, ref)
+		}
+		out, err := exec.Command("git", gitArgs...).Output()
+		if err != nil {
+			return "", fmt.Errorf("git diff failed: %w", err)
+		}
+		dp := slice.BuildDiffPacket(g, "git-diff", string(out), budget)
+		return slice.RenderDiffMarkdown(dp), nil
 
 	default:
 		return "", fmt.Errorf("unknown tool: %s", name)

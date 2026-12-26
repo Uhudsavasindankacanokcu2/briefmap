@@ -1,0 +1,5 @@
+- id: briefmap-impact
+  name: briefmap blast-radius and uncovered-branch check
+  entry: briefmap impact --staged --fail-on-uncovered
+  language: system
+  pass_filenames: false

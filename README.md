@@ -24,31 +24,32 @@ Most coding agents spend the majority of their input budget and wall-clock turns
 
 `briefmap` compiles to one static Go standard-library binary (`CGO_ENABLED=0`, zero external dependencies) and also installs as a native plugin/skill package for Antigravity CLI, Claude Code, Codex, Gemini CLI, Hermes, and Cursor:
 
-1. **Exact token-budgeted context slicing (`briefmap slice`):** builds a structural symbol and call graph across Go (`go/ast`), Rust, TypeScript/JavaScript, Python, and C/C++, ranks targets with BM25 + PageRank centrality, and packs focal function bodies, compact 1-hop caller/callee signatures with call-site lines, and covering test anchors inside `--budget N` tokens (`md`, `xml`, or `json`).
-2. **Stack-trace localizer (`briefmap trace`):** parses Go panics, Rust backtraces, Python tracebacks, Node/V8 frames, and C/C++ frames straight to their enclosing repository functions and callers.
-3. **Blast-radius & missing-test guard (`briefmap impact`):** traverses reverse call edges (`--depth 2..3`) from uncommitted edits, `--staged`, a git diff range (`main..HEAD`), or `--symbol <name>`, lists every affected transitive caller and test command, and flags `UNCOVERED_CHANGE` when modified branching logic has no covering test.
-4. **Cold-start repo skeleton (`briefmap map`):** renders a PageRank-weighted architectural map of an entire codebase inside `--budget 2000` tokens in one call.
-5. **Reproducible empirical scoreboard (`briefmap bench`):** measures real full-file tokens vs `briefmap slice` tokens, 1-hop caller recall, and millisecond latency on any local repository.
-6. **Built-in stdio MCP server (`briefmap mcp`):** exposes `briefmap_slice`, `briefmap_trace`, `briefmap_impact`, and `briefmap_map` over JSON-RPC 2.0 (both `Content-Length` framed and newline-delimited).
+1. **Exact token-budgeted context slicing (`briefmap slice`):** builds a structural symbol and call graph across **13 languages** (Go `go/ast`, Rust, TypeScript, JavaScript, Python, C, C++, Java, Kotlin, Swift, C#, Ruby, PHP), ranks targets with BM25 + PageRank centrality, and packs focal function bodies, compact 1-hop caller/callee signatures with call-site lines, and covering test anchors inside `--budget N` tokens (`md`, `xml`, or `json`).
+2. **Diff-aware code review slicer (`briefmap diff`):** turns uncommitted changes, `--staged`, or `main..HEAD` into a single review packet combining diff hunks, enclosing focal symbols, 1-hop caller signatures, `UNCOVERED_CHANGE` alerts, and test commands.
+3. **Stack-trace localizer (`briefmap trace`):** parses Go panics, Rust backtraces, Python tracebacks, Node/V8 frames, JVM (`Java`/`Kotlin`), Swift, C#, Ruby, PHP, and C/C++ frames straight to their enclosing repository functions and callers.
+4. **Blast-radius & missing-test guard (`briefmap impact`):** traverses reverse call edges (`--depth 2..3`) from uncommitted edits, `--staged`, a git diff range (`main..HEAD`), or `--symbol <name>`, lists every affected transitive caller and test command, and flags `UNCOVERED_CHANGE` when modified branching logic has no covering test.
+5. **Incremental cache & agent session hook (`briefmap cache`, `briefmap hook`):** persists mtime/size-keyed parse output outside the git worktree (`os.UserCacheDir()/briefmap/`) for **1.2–4.9 ms warm indexing**, and exposes `briefmap hook session-start` for Claude Code, Codex, Copilot, and Cursor session startup.
+6. **Built-in stdio MCP server (`briefmap mcp`) & GitHub Action (`action.yml`):** exposes `briefmap_slice`, `briefmap_diff`, `briefmap_trace`, `briefmap_impact`, and `briefmap_map` over JSON-RPC 2.0 plus a composite PR blast-radius GitHub Action.
 
 <p align="center">
   <img src="assets/console.svg" alt="briefmap call-graph slicing tiers and architecture" width="880">
 </p>
 
-## Measured savings (8 real repos, 200 focal cases)
+## Measured savings (9 real repos, 225 focal cases)
 
 Measured directly with `briefmap bench --budget 4000 --max-cases 25` (full breakdown in [benchmarks/RESULTS.md](benchmarks/RESULTS.md)):
 
-| Repo | Lang | Total Tokens | Index | Full Files (med) | `briefmap slice` (med) | Context Saved | 1-Hop Caller Recall |
+| Repo | Lang | Total Tokens | Cold / Warm Index | Full Files (med) | `briefmap slice` (med) | Context Saved | 1-Hop Caller Recall |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `unleak` | Go | 108,737 | 32.1 ms | 30,337 tok | 970 tok | **-94.7%** | 100.0% |
-| `reproof` | Rust | 77,666 | 37.0 ms | 21,674 tok | 689 tok | **-95.0%** | 100.0% |
-| `unphone` | Go | 53,429 | 15.9 ms | 14,398 tok | 860 tok | **-94.7%** | 100.0% |
-| `airghost` | Go | 51,213 | 19.5 ms | 9,230 tok | 784 tok | **-93.0%** | 100.0% |
-| `unhack` | Go | 50,535 | 16.9 ms | 12,464 tok | 622 tok | **-92.3%** | 100.0% |
-| `briefmap` | Go | 38,215 | 5.8 ms | 8,789 tok | 645 tok | **-91.7%** | 100.0% |
-| `unskill` | Go | 29,549 | 10.0 ms | 7,952 tok | 868 tok | **-88.7%** | 100.0% |
-| `unpipe` | Go | 21,635 | 9.4 ms | 10,005 tok | 680 tok | **-92.0%** | 100.0% |
+| `unleak` | Go | 109,146 | 50.0 / **4.9 ms** | 30,337 tok | 970 tok | **-94.7%** | 100.0% |
+| `reproof` | Rust | 78,013 | 44.1 / **2.6 ms** | 21,674 tok | 689 tok | **-95.0%** | 100.0% |
+| `unphone` | Go | 53,852 | 22.0 / **2.6 ms** | 14,398 tok | 860 tok | **-94.7%** | 100.0% |
+| `airghost` | Go | 51,636 | 25.4 / **2.4 ms** | 9,230 tok | 784 tok | **-93.0%** | 100.0% |
+| `unhack` | Go | 50,954 | 28.4 / **2.2 ms** | 12,464 tok | 622 tok | **-92.3%** | 100.0% |
+| `briefmap` | Go | 48,808 | 7.3 / **2.3 ms** | 11,441 tok | 753 tok | **-93.5%** | 100.0% |
+| `undrift` | Rust | 30,782 | 27.6 / **1.4 ms** | 9,859 tok | 715 tok | **-92.8%** | 100.0% |
+| `unskill` | Go | 29,982 | 19.4 / **1.6 ms** | 7,952 tok | 868 tok | **-88.7%** | 100.0% |
+| `unpipe` | Go | 22,048 | 16.5 / **1.2 ms** | 10,005 tok | 680 tok | **-92.0%** | 100.0% |
 
 ## Install
 
@@ -95,16 +96,32 @@ briefmap map --budget 2000
 briefmap slice "ValidateJWT" --budget 4000
 briefmap slice "internal/graph/graph.go:180" --budget 3000 --format xml
 
-# 3. Localize a panic or traceback straight to its focal functions and callers
+# 3. Review-ready diff slice with 1-hop callers and uncovered-branch alerts
+briefmap diff --staged --budget 4000
+
+# 4. Localize a panic or traceback straight to its focal functions and callers
 pbpaste | briefmap trace - --budget 4000
 
-# 4. Check blast radius and uncovered branching logic before committing
+# 5. Check blast radius and uncovered branching logic before committing
 briefmap impact --staged --fail-on-uncovered
 briefmap impact --symbol BuildSlice --depth 2
 
-# 5. Benchmark token savings on your own repository
-briefmap bench --budget 4000 .
+# 6. Emit cached SessionStart skeleton for Claude Code / Codex / Cursor hooks
+briefmap hook session-start --budget 1500
 
-# 6. Offline self-verification suite
+# 7. Benchmark cold/warm indexing and token savings on your own repository
+briefmap bench --budget 4000 .
+briefmap cache stats .
+
+# 8. Offline self-verification suite
 briefmap test
+```
+
+### GitHub Action
+
+```yaml
+- uses: Uhudsavasindankacanokcu2/briefmap@v1.1.0
+  with:
+    git-ref: HEAD~1..HEAD
+    fail-on-uncovered: "true"
 ```

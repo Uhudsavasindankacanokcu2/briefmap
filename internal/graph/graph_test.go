@@ -173,3 +173,75 @@ at crates/engine/pay.rs:3:5`
 		}
 	}
 }
+
+func TestJavaKotlinRubyAndIncrementalCache(t *testing.T) {
+	dir := t.TempDir()
+	cacheDir := t.TempDir()
+	t.Setenv("BRIEFMAP_CACHE_DIR", cacheDir)
+
+	files := map[string]string{
+		"src/main/java/Auth.java": `package demo;
+public class Auth {
+    public boolean verify(String s) {
+        if (s == null || s.isEmpty()) {
+            return false;
+        }
+        return true;
+    }
+}
+`,
+		"src/main/kotlin/Gateway.kt": `package demo
+class Gateway {
+    fun handle(s: String): Int {
+        return if (verify(s)) 200 else 401
+    }
+}
+`,
+		"lib/billing.rb": `class Billing
+  def charge(cents)
+    if cents <= 0
+      return false
+    end
+    true
+  end
+end
+`,
+	}
+	for rel, body := range files {
+		full := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	g1, err := BuildWithOptions(dir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g1.SymbolsByNm["verify"]) != 1 || len(g1.Callers[g1.SymbolsByNm["verify"][0]]) != 1 {
+		t.Fatalf("expected Kotlin Gateway.handle calling Java Auth.verify")
+	}
+	if len(g1.SymbolsByNm["charge"]) != 1 {
+		t.Fatalf("expected Ruby Billing#charge indexed")
+	}
+
+	// Second build must hit incremental cache cleanly and retain RawLines.
+	g2, err := BuildWithOptions(dir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g2.Index.Symbols) != len(g1.Index.Symbols) {
+		t.Fatalf("cache reload symbol count mismatch: %d vs %d", len(g2.Index.Symbols), len(g1.Index.Symbols))
+	}
+	if len(g2.Index.FileByPath["src/main/java/Auth.java"].RawLines) == 0 {
+		t.Fatalf("expected RawLines populated on warm cache hit")
+	}
+
+	frames := g2.ParseTrace("java.lang.IllegalStateException\n\tat demo.Auth.verify(Auth.java:4)\n\tlib/billing.rb:3:in `charge'\n")
+	if len(frames) != 2 {
+		t.Fatalf("expected 2 JVM+Ruby trace frames, got %d: %+v", len(frames), frames)
+	}
+}

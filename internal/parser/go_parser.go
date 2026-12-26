@@ -45,6 +45,10 @@ func ParseFile(sf scanner.ScannedFile) model.FileNode {
 		parsePython(&node, sf.Lines)
 	case "c", "cpp":
 		parseCCPP(&node, sf.Lines)
+	case "java", "kotlin", "swift", "csharp", "php":
+		parseBraceOO(&node, sf.Lines)
+	case "ruby":
+		parseRuby(&node, sf.Lines)
 	}
 	return node
 }

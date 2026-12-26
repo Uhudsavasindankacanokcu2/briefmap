@@ -2,12 +2,14 @@ package graph
 
 import (
 	"math"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode"
 
+	"github.com/Uhudsavasindankacanokcu2/briefmap/internal/cache"
 	"github.com/Uhudsavasindankacanokcu2/briefmap/internal/model"
 	"github.com/Uhudsavasindankacanokcu2/briefmap/internal/parser"
 	"github.com/Uhudsavasindankacanokcu2/briefmap/internal/scanner"
@@ -46,8 +48,14 @@ type ImpactReport struct {
 	RunHints  []string       `json:"run_hints"`
 }
 
-// Build scans, parses, and links all supported source files under root.
+// Build scans, parses, and links all supported source files under root (using
+// the incremental mtime/size cache unless BRIEFMAP_NO_CACHE=1).
 func Build(root string) (*Graph, error) {
+	return BuildWithOptions(root, os.Getenv("BRIEFMAP_NO_CACHE") != "1")
+}
+
+// BuildWithOptions scans and indexes root with explicit incremental cache control.
+func BuildWithOptions(root string, useCache bool) (*Graph, error) {
 	scanned, err := scanner.Walk(root)
 	if err != nil {
 		return nil, err
@@ -58,6 +66,14 @@ func Build(root string) (*Graph, error) {
 	}
 	testPairs := scanner.PairTests(paths)
 
+	var st *cache.Store
+	var cachePath string
+	cacheDirty := false
+	newEntries := make(map[string]cache.Entry, len(scanned))
+	if useCache {
+		st, cachePath = cache.Load(root)
+	}
+
 	idx := &model.RepoIndex{
 		Root:       root,
 		Files:      make([]model.FileNode, 0, len(scanned)),
@@ -66,12 +82,49 @@ func Build(root string) (*Graph, error) {
 	}
 
 	for _, sf := range scanned {
-		fn := parser.ParseFile(sf)
+		var fn model.FileNode
+		hit := false
+		if useCache && st != nil {
+			if ce, ok := st.Entries[sf.RelPath]; ok && ce.ModTimeNano == sf.ModTimeNano && ce.Bytes == len(sf.Data) && ce.Lang == sf.Lang {
+				syms := make([]model.Symbol, len(ce.Symbols))
+				copy(syms, ce.Symbols)
+				fn = model.FileNode{
+					Path:     sf.RelPath,
+					Lang:     ce.Lang,
+					Lines:    len(sf.Lines),
+					Bytes:    ce.Bytes,
+					Tokens:   ce.Tokens,
+					Imports:  ce.Imports,
+					IsTest:   ce.IsTest,
+					Symbols:  syms,
+					RawLines: sf.Lines,
+				}
+				hit = true
+			}
+		}
+		if !hit {
+			fn = parser.ParseFile(sf)
+			cacheDirty = true
+		}
 		fn.PairedTests = testPairs[fn.Path]
+		if useCache {
+			newEntries[fn.Path] = cache.Entry{
+				ModTimeNano: sf.ModTimeNano,
+				Bytes:       fn.Bytes,
+				Lang:        fn.Lang,
+				IsTest:      fn.IsTest,
+				Tokens:      fn.Tokens,
+				Imports:     fn.Imports,
+				Symbols:     fn.Symbols,
+			}
+		}
 		idx.Files = append(idx.Files, fn)
 		idx.TotalFiles++
 		idx.TotalLines += fn.Lines
 		idx.TotalTokens += fn.Tokens
+	}
+	if useCache && cachePath != "" && (cacheDirty || (st != nil && len(st.Entries) != len(newEntries))) {
+		_ = cache.Save(cachePath, &cache.Store{Root: root, Entries: newEntries})
 	}
 
 	g := &Graph{
@@ -631,6 +684,11 @@ func BuildTestHints(testFiles []string) []string {
 	goPkgs := make(map[string]bool)
 	hasRust := false
 	hasTS := false
+	hasJVM := false
+	hasSwift := false
+	hasCSharp := false
+	hasRuby := false
+	hasPHP := false
 	var pyFiles []string
 
 	for _, tf := range testFiles {
@@ -648,6 +706,16 @@ func BuildTestHints(testFiles []string) []string {
 			hasTS = true
 		case "python":
 			pyFiles = append(pyFiles, tf)
+		case "java", "kotlin":
+			hasJVM = true
+		case "swift":
+			hasSwift = true
+		case "csharp":
+			hasCSharp = true
+		case "ruby":
+			hasRuby = true
+		case "php":
+			hasPHP = true
 		}
 	}
 	if len(goPkgs) > 0 {
@@ -667,6 +735,21 @@ func BuildTestHints(testFiles []string) []string {
 	if len(pyFiles) > 0 {
 		sort.Strings(pyFiles)
 		hints = append(hints, "pytest "+strings.Join(pyFiles, " "))
+	}
+	if hasJVM {
+		hints = append(hints, "./gradlew test")
+	}
+	if hasSwift {
+		hints = append(hints, "swift test")
+	}
+	if hasCSharp {
+		hints = append(hints, "dotnet test")
+	}
+	if hasRuby {
+		hints = append(hints, "bundle exec rspec")
+	}
+	if hasPHP {
+		hints = append(hints, "vendor/bin/phpunit")
 	}
 	return hints
 }

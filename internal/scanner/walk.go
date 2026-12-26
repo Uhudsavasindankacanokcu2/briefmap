@@ -35,13 +35,14 @@ var skipDirs = map[string]bool{
 
 // ScannedFile represents one discovered source file before AST/lexical parsing.
 type ScannedFile struct {
-	RelPath string
-	AbsPath string
-	Lang    string
-	IsTest  bool
-	Data    []byte
-	Lines   []string
-	Tokens  int
+	RelPath     string
+	AbsPath     string
+	Lang        string
+	IsTest      bool
+	ModTimeNano int64
+	Data        []byte
+	Lines       []string
+	Tokens      int
 }
 
 // DetectLang maps a filename to a supported language identifier, or "" if unsupported.
@@ -65,6 +66,18 @@ func DetectLang(relPath string) string {
 		return "c"
 	case ".cc", ".cpp", ".cxx", ".hpp", ".hh":
 		return "cpp"
+	case ".java":
+		return "java"
+	case ".kt", ".kts":
+		return "kotlin"
+	case ".swift":
+		return "swift"
+	case ".cs":
+		return "csharp"
+	case ".rb":
+		return "ruby"
+	case ".php":
+		return "php"
 	default:
 		return ""
 	}
@@ -74,7 +87,7 @@ func DetectLang(relPath string) string {
 func IsTestFile(relPath, lang string) bool {
 	base := strings.ToLower(filepath.Base(relPath))
 	slash := "/" + strings.ToLower(filepath.ToSlash(relPath)) + "/"
-	if strings.Contains(slash, "/__tests__/") || strings.Contains(slash, "/tests/") || strings.Contains(slash, "/testdata/") {
+	if strings.Contains(slash, "/__tests__/") || strings.Contains(slash, "/tests/") || strings.Contains(slash, "/testdata/") || strings.Contains(slash, "/src/test/") || strings.Contains(slash, "/spec/") {
 		return true
 	}
 	switch lang {
@@ -88,6 +101,18 @@ func IsTestFile(relPath, lang string) bool {
 		return strings.HasSuffix(base, "_test.rs") || strings.HasPrefix(base, "test_")
 	case "c", "cpp":
 		return strings.HasPrefix(base, "test_") || strings.Contains(base, "_test.")
+	case "java":
+		return strings.HasSuffix(base, "test.java") || strings.HasSuffix(base, "tests.java")
+	case "kotlin":
+		return strings.HasSuffix(base, "test.kt") || strings.HasSuffix(base, "tests.kt")
+	case "swift":
+		return strings.HasSuffix(base, "tests.swift") || strings.HasSuffix(base, "test.swift")
+	case "csharp":
+		return strings.HasSuffix(base, "tests.cs") || strings.HasSuffix(base, "test.cs")
+	case "ruby":
+		return strings.HasSuffix(base, "_spec.rb") || strings.HasSuffix(base, "_test.rb")
+	case "php":
+		return strings.HasSuffix(base, "test.php")
 	default:
 		return false
 	}
@@ -262,13 +287,14 @@ func Walk(root string) ([]ScannedFile, error) {
 		text := strings.ReplaceAll(string(data), "\r\n", "\n")
 		lines := strings.Split(text, "\n")
 		out = append(out, ScannedFile{
-			RelPath: relSlash,
-			AbsPath: path,
-			Lang:    lang,
-			IsTest:  IsTestFile(relSlash, lang),
-			Data:    data,
-			Lines:   lines,
-			Tokens:  EstimateTokens(text),
+			RelPath:     relSlash,
+			AbsPath:     path,
+			Lang:        lang,
+			IsTest:      IsTestFile(relSlash, lang),
+			ModTimeNano: info.ModTime().UnixNano(),
+			Data:        data,
+			Lines:       lines,
+			Tokens:      EstimateTokens(text),
 		})
 		return nil
 	})
@@ -324,6 +350,34 @@ func PairTests(paths []string) map[string][]string {
 			candidates = append(candidates,
 				"tests/"+stem+".rs",
 				"tests/"+stem+"_test.rs",
+			)
+		case "java", "kotlin":
+			testDir := strings.Replace(dir, "src/main/", "src/test/", 1)
+			candidates = append(candidates,
+				joinSlash(testDir, stem+"Test"+ext),
+				joinSlash(testDir, stem+"Tests"+ext),
+				joinSlash(dir, stem+"Test"+ext),
+			)
+		case "swift":
+			candidates = append(candidates,
+				joinSlash(dir, stem+"Tests.swift"),
+				"Tests/"+stem+"Tests.swift",
+			)
+		case "csharp":
+			candidates = append(candidates,
+				joinSlash(dir, stem+"Tests.cs"),
+				joinSlash(dir, stem+"Test.cs"),
+			)
+		case "ruby":
+			candidates = append(candidates,
+				"spec/"+stem+"_spec.rb",
+				joinSlash(dir, stem+"_spec.rb"),
+				"test/"+stem+"_test.rb",
+			)
+		case "php":
+			candidates = append(candidates,
+				"tests/"+stem+"Test.php",
+				joinSlash(dir, stem+"Test.php"),
 			)
 		}
 		seen := make(map[string]bool)
