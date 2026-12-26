@@ -1,0 +1,17 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "briefmap",
+  "description": "Zero-dependency polyglot call-graph context slicer and blast-radius engine for AI agents.",
+  "owner": {
+    "name": "Berkan Sal",
+    "url": "https://github.com/Uhudsavasindankacanokcu2"
+  },
+  "plugins": [
+    {
+      "name": "briefmap",
+      "description": "Cut agent input tokens by 70-90% with deterministic call-graph slicing, stack-trace localization, and blast-radius test maps.",
+      "source": "./",
+      "category": "productivity"
+    }
+  ]
+}

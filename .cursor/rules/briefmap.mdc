@@ -1,0 +1,11 @@
+---
+description: Use briefmap to slice minimal call-graph context and check blast radius before editing code
+alwaysApply: false
+---
+
+# briefmap workflow
+
+1. For unfamiliar repositories, run `briefmap map --budget 2000` before reading multiple files.
+2. For a specific symbol, bug, or `file:line` anchor, run `briefmap slice "<target>" --budget 4000`.
+3. For stack traces, pipe the trace into `briefmap trace -`.
+4. Before finalizing changes, run `briefmap impact --staged` to inspect transitive callers and covering tests.
