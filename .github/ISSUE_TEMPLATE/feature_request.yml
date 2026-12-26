@@ -1,0 +1,16 @@
+name: Feature request
+description: Propose a new language parser, slicing mode, or agent integration for briefmap
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: "Workflow or context bottleneck"
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "Proposed behavior"
+    validations:
+      required: true

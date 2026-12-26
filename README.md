@@ -12,7 +12,7 @@ Zero-dependency polyglot call-graph context slicer, stack-trace localizer, blast
 [![Go](https://img.shields.io/badge/go-1.22%2B-00ADD8?logo=go&logoColor=white)](go.mod)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-[Benchmarks](benchmarks/RESULTS.md) · [Security advisories](https://github.com/Uhudsavasindankacanokcu2/briefmap/security/advisories/new) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+[Benchmarks](benchmarks/RESULTS.md) · [Security advisories](https://github.com/Uhudsavasindankacanokcu2/briefmap/security/advisories/new) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Sponsor](https://github.com/sponsors/Uhudsavasindankacanokcu2)
 
 <p align="center">
   <img src="assets/terminal.svg" alt="Verbatim briefmap bench and slice output" width="880">
