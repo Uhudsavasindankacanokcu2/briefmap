@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 390" width="880" height="390">
+  <rect width="880" height="390" rx="14" fill="#0b1120"/>
+  <rect x="1" y="1" width="878" height="388" rx="13" fill="none" stroke="#1e293b" stroke-width="2"/>
+  <rect width="880" height="38" rx="14" fill="#111827"/>
+  <circle cx="24" cy="19" r="6" fill="#ef4444"/>
+  <circle cx="44" cy="19" r="6" fill="#f59e0b"/>
+  <circle cx="64" cy="19" r="6" fill="#10b981"/>
+  <text x="440" y="24" text-anchor="middle" fill="#94a3b8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">briefmap — bench &amp; slice</text>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5">
+    <text x="26" y="70" fill="#2dd4bf">$ briefmap bench --budget 4000 /path/to/reproof</text>
+    <text x="26" y="96" fill="#e2e8f0">  briefmap bench          reproof · 14 files · 146 symbols · 77666 tokens</text>
+    <text x="26" y="128" fill="#94a3b8">  Full touched files      ████████████████████  100%  (21674 tok median)</text>
+    <text x="26" y="152" fill="#2dd4bf">  briefmap slice          █···················    5%  (689 tok median, -95.0%)</text>
+    <text x="26" y="176" fill="#38bdf8">  1-hop caller recall     100.0%  (25 focal cases @ budget 4000)</text>
+    <text x="26" y="200" fill="#cbd5e1">  Index / slice latency   37.0 ms index · 0.34 ms median slice</text>
+
+    <text x="26" y="240" fill="#2dd4bf">$ briefmap impact --symbol BuildSlice --depth 2</text>
+    <text x="26" y="264" fill="#e2e8f0">briefmap impact: 1 changed, 3 affected callers, 1 covering test, 0 uncovered</text>
+    <text x="26" y="290" fill="#94a3b8">Blast radius (callers):</text>
+    <text x="26" y="312" fill="#38bdf8">  - [hop 1 via BuildSlice] internal/bench/bench.go:108  func Run(root string, ...)</text>
+    <text x="26" y="334" fill="#38bdf8">  - [hop 1 via BuildSlice] internal/mcp/server.go:142   func callTool(g *graph.Graph, ...)</text>
+    <text x="26" y="358" fill="#10b981">Recommended verification:  $ go test -race ./internal/slice</text>
+  </g>
+</svg>
