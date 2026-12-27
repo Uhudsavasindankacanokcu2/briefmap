@@ -31,8 +31,8 @@ var (
 	reJVMFrame = regexp.MustCompile(`(?:at\s+([A-Za-z0-9_.$]+)\s*)?\(([A-Za-z0-9_./\\-]+\.(?:java|kt|kts)):(\d+)\)`)
 	// C#: "in /src/Auth.cs:line 88"
 	reCSFrame = regexp.MustCompile(`([A-Za-z0-9_./\\-]+\.cs):line\s+(\d+)`)
-	// Swift / Ruby / PHP: "app/auth.rb:12:in" or "Auth.php(45)"
-	reOtherFrame = regexp.MustCompile(`([A-Za-z0-9_./\\-]+\.(?:swift|rb|php))(?::|\()(\d+)`)
+	// Swift / Ruby / PHP / Elixir / Zig: "app/auth.rb:12:in", "Auth.php(45)", "lib/app.ex:42:", "src/parser.zig:88:13:"
+	reOtherFrame = regexp.MustCompile(`([A-Za-z0-9_./\\-]+\.(?:swift|rb|php|ex|exs|zig))(?::|\()(\d+)`)
 )
 
 // ParseTrace extracts repository-matching stack frames from Go, Rust, Python, JS/TS, or C/C++ traces.

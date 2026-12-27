@@ -106,13 +106,14 @@ func HandleRequest(root, version string, req rpcRequest) rpcResponse {
 				},
 				{
 					"name":        "briefmap_impact",
-					"description": "Compute reverse-call blast radius, affected callers, covering tests, and uncovered high-branch symbols.",
+					"description": "Compute reverse-call blast radius, affected callers, covering tests, and uncovered high-branch symbols (optionally as a Mermaid flowchart TD diagram).",
 					"inputSchema": map[string]any{
 						"type": "object",
 						"properties": map[string]any{
-							"symbol": map[string]any{"type": "string", "description": "Symbol name to analyze"},
-							"depth":  map[string]any{"type": "integer", "description": "Caller traversal depth (default 2)"},
-							"dir":    map[string]any{"type": "string"},
+							"symbol":  map[string]any{"type": "string", "description": "Symbol name to analyze"},
+							"depth":   map[string]any{"type": "integer", "description": "Caller traversal depth (default 2)"},
+							"mermaid": map[string]any{"type": "boolean", "description": "Emit Mermaid flowchart TD diagram instead of JSON"},
+							"dir":     map[string]any{"type": "string"},
 						},
 						"required": []string{"symbol"},
 					},
@@ -218,6 +219,9 @@ func callTool(g *graph.Graph, name string, args map[string]any) (string, error) 
 			}
 		}
 		rep := g.Impact(ids, depth)
+		if asMermaid, ok := args["mermaid"].(bool); ok && asMermaid {
+			return slice.RenderImpactMermaid(rep), nil
+		}
 		raw, _ := json.MarshalIndent(rep, "", "  ")
 		return string(raw), nil
 

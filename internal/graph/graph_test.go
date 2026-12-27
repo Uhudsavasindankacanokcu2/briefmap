@@ -245,3 +245,74 @@ end
 		t.Fatalf("expected 2 JVM+Ruby trace frames, got %d: %+v", len(frames), frames)
 	}
 }
+
+func TestElixirZigParsersAndTrace(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"lib/payments.ex": `defmodule Payments do
+  alias Ledger.Store
+  def charge(amount) do
+    if amount <= 0 do
+      false
+    else
+      record_tx(amount)
+    end
+  end
+
+  defp record_tx(amount) do
+    amount > 0
+  end
+end
+`,
+		"test/payments_test.exs": `defmodule PaymentsTest do
+  test "charges positive amount" do
+    Payments.charge(100)
+  end
+end
+`,
+		"src/codec.zig": `const std = @import("std");
+
+pub fn decodeFrame(buf: []const u8) bool {
+    if (buf.len < 2) {
+        return false;
+    }
+    return verifyCrc(buf);
+}
+
+fn verifyCrc(buf: []const u8) bool {
+    return buf[0] == 0xAA;
+}
+
+test "decode valid" {
+    _ = decodeFrame(&[_]u8{ 0xAA, 0x01 });
+}
+`,
+	}
+	for rel, body := range files {
+		full := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	g, err := BuildWithOptions(dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.SymbolsByNm["charge"]) != 1 || len(g.Callers[g.SymbolsByNm["record_tx"][0]]) != 1 {
+		t.Fatalf("expected Elixir charge -> record_tx call edge")
+	}
+	if len(g.Index.FileByPath["lib/payments.ex"].PairedTests) != 1 {
+		t.Fatalf("expected lib/payments.ex paired with test/payments_test.exs")
+	}
+	if len(g.SymbolsByNm["decodeFrame"]) != 1 || len(g.Callers[g.SymbolsByNm["verifyCrc"][0]]) != 1 {
+		t.Fatalf("expected Zig decodeFrame -> verifyCrc call edge")
+	}
+	frames := g.ParseTrace("  (app) lib/payments.ex:4: Payments.charge/1\n  src/codec.zig:5:9: 0x102 in decodeFrame\n")
+	if len(frames) != 2 {
+		t.Fatalf("expected 2 Elixir+Zig frames, got %d: %+v", len(frames), frames)
+	}
+}

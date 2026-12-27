@@ -24,10 +24,10 @@ Most coding agents spend the majority of their input budget and wall-clock turns
 
 `briefmap` compiles to one static Go standard-library binary (`CGO_ENABLED=0`, zero external dependencies) and also installs as a native plugin/skill package for Antigravity CLI, Claude Code, Codex, Gemini CLI, Hermes, and Cursor:
 
-1. **Exact token-budgeted context slicing (`briefmap slice`):** builds a structural symbol and call graph across **13 languages** (Go `go/ast`, Rust, TypeScript, JavaScript, Python, C, C++, Java, Kotlin, Swift, C#, Ruby, PHP), ranks targets with BM25 + PageRank centrality, and packs focal function bodies, compact 1-hop caller/callee signatures with call-site lines, and covering test anchors inside `--budget N` tokens (`md`, `xml`, or `json`).
+1. **Exact token-budgeted context slicing (`briefmap slice`):** builds a structural symbol and call graph across **15 languages** (Go `go/ast`, Rust, TypeScript, JavaScript, Python, C, C++, Java, Kotlin, Swift, C#, Ruby, PHP, Elixir, Zig), ranks targets with BM25 + PageRank centrality, and packs focal function bodies, compact 1-hop caller/callee signatures with call-site lines, and covering test anchors inside `--budget N` tokens (`md`, `xml`, or `json`).
 2. **Diff-aware code review slicer (`briefmap diff`):** turns uncommitted changes, `--staged`, or `main..HEAD` into a single review packet combining diff hunks, enclosing focal symbols, 1-hop caller signatures, `UNCOVERED_CHANGE` alerts, and test commands.
-3. **Stack-trace localizer (`briefmap trace`):** parses Go panics, Rust backtraces, Python tracebacks, Node/V8 frames, JVM (`Java`/`Kotlin`), Swift, C#, Ruby, PHP, and C/C++ frames straight to their enclosing repository functions and callers.
-4. **Blast-radius & missing-test guard (`briefmap impact`):** traverses reverse call edges (`--depth 2..3`) from uncommitted edits, `--staged`, a git diff range (`main..HEAD`), or `--symbol <name>`, lists every affected transitive caller and test command, and flags `UNCOVERED_CHANGE` when modified branching logic has no covering test.
+3. **Stack-trace localizer (`briefmap trace`):** parses Go panics, Rust backtraces, Python tracebacks, Node/V8 frames, JVM (`Java`/`Kotlin`), Swift, C#, Ruby, PHP, Elixir, Zig, and C/C++ frames straight to their enclosing repository functions and callers.
+4. **Blast-radius & missing-test guard (`briefmap impact`):** traverses reverse call edges (`--depth 2..3`) from uncommitted edits, `--staged`, a git diff range (`main..HEAD`), or `--symbol <name>`, lists every affected transitive caller and test command, renders PR-ready Mermaid diagrams (`--mermaid`), and flags `UNCOVERED_CHANGE` when modified branching logic has no covering test.
 5. **Incremental cache & agent session hook (`briefmap cache`, `briefmap hook`):** persists mtime/size-keyed parse output outside the git worktree (`os.UserCacheDir()/briefmap/`) for **1.2–4.9 ms warm indexing**, and exposes `briefmap hook session-start` for Claude Code, Codex, Copilot, and Cursor session startup.
 6. **Built-in stdio MCP server (`briefmap mcp`) & GitHub Action (`action.yml`):** exposes `briefmap_slice`, `briefmap_diff`, `briefmap_trace`, `briefmap_impact`, and `briefmap_map` over JSON-RPC 2.0 plus a composite PR blast-radius GitHub Action.
 
@@ -104,7 +104,7 @@ pbpaste | briefmap trace - --budget 4000
 
 # 5. Check blast radius and uncovered branching logic before committing
 briefmap impact --staged --fail-on-uncovered
-briefmap impact --symbol BuildSlice --depth 2
+briefmap impact --symbol BuildSlice --depth 2 --mermaid
 
 # 6. Emit cached SessionStart skeleton for Claude Code / Codex / Cursor hooks
 briefmap hook session-start --budget 1500

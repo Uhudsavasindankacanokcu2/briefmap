@@ -49,6 +49,10 @@ func ParseFile(sf scanner.ScannedFile) model.FileNode {
 		parseBraceOO(&node, sf.Lines)
 	case "ruby":
 		parseRuby(&node, sf.Lines)
+	case "elixir":
+		parseElixir(&node, sf.Lines)
+	case "zig":
+		parseZig(&node, sf.Lines)
 	}
 	return node
 }

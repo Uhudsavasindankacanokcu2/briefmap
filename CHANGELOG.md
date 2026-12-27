@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.2.0 - 2026-12-27
+
+- Expanded polyglot structural parsing, test pairing, and stack-trace localization from 13 to 15 languages by adding Elixir (`.ex`/`.exs`, `defmodule`/`def`/`defp`/`defmacro`/`test`, `lib/` <-> `test/*_test.exs`) and Zig (`.zig`, `pub fn`/`fn`/`struct`/`enum`/`union`/`test`, `@import`) (`Closes #3`).
+- Added `--mermaid` output mode to `briefmap impact` (and `mermaid` boolean argument on `briefmap_impact` MCP tool) emitting quoted `flowchart TD` blast-radius diagrams with uncovered-change styling (`Closes #4`).
+
 ## v1.1.0 — 2026-12-26
 
 - Expanded polyglot structural parsing, test pairing, and stack-trace localization to 13 languages: added Java, Kotlin, Swift, C#, Ruby, and PHP alongside Go, Rust, TypeScript, JavaScript, Python, and C/C++.

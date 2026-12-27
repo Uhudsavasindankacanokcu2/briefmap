@@ -36,6 +36,16 @@ var (
 	reRubyType   = regexp.MustCompile(`^(\s*)(class|module)\s+([A-Za-z_][A-Za-z0-9_:]*)`)
 	reRubyDef    = regexp.MustCompile(`^(\s*)def\s+(?:self\.)?([A-Za-z_][A-Za-z0-9_!?=]*)`)
 
+	reExImport   = regexp.MustCompile(`^\s*(?:alias|import|use|require)\s+([A-Za-z0-9_.]+)`)
+	reExMod      = regexp.MustCompile(`^(\s*)defmodule\s+([A-Za-z0-9_.]+)\s+do\b`)
+	reExDef      = regexp.MustCompile(`^(\s*)(defp?|defmacro)\s+([a-z_][A-Za-z0-9_!?]*)`)
+	reExTest     = regexp.MustCompile(`^(\s*)test\s+"([^"]+)"\s+do\b`)
+
+	reZigImport  = regexp.MustCompile(`@import\("([^"]+)"\)`)
+	reZigFn      = regexp.MustCompile(`^\s*(pub\s+)?(?:inline\s+|export\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
+	reZigType    = regexp.MustCompile(`^\s*(pub\s+)?const\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:packed\s+|extern\s+)?(struct|enum|union)\b`)
+	reZigTest    = regexp.MustCompile(`^\s*test\s+"([^"]+)"\s*\{`)
+
 	reCallIdent  = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
 	reBranchWord = regexp.MustCompile(`\b(if|else\s+if|elif|elsif|unless|for|while|until|match|switch|case|when|catch)\b|&&|\|\|`)
 )
@@ -772,4 +782,210 @@ func findRubyEnd(lines []string, start, baseIndent int) int {
 		}
 	}
 	return start
+}
+
+func parseElixir(node *model.FileNode, lines []string) {
+	currentMod := ""
+	modIndent := -1
+
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
+		trim := strings.TrimSpace(line)
+		if trim == "" || strings.HasPrefix(trim, "#") {
+			continue
+		}
+		indent := countIndent(line)
+		if currentMod != "" && trim == "end" && indent <= modIndent {
+			currentMod = ""
+			modIndent = -1
+			continue
+		}
+		if m := reExImport.FindStringSubmatch(line); m != nil {
+			node.Imports = append(node.Imports, m[1])
+			continue
+		}
+		if m := reExMod.FindStringSubmatch(line); m != nil {
+			name := m[2]
+			end := findRubyEnd(lines, i, len(m[1]))
+			body := sliceLines(lines, i+1, end+1)
+			currentMod = name
+			modIndent = len(m[1])
+			node.Symbols = append(node.Symbols, model.Symbol{
+				ID:        makeSymbolID(node.Path, "", name, i+1),
+				Name:      name,
+				Kind:      model.KindClass,
+				File:      node.Path,
+				Lang:      "elixir",
+				StartLine: i + 1,
+				EndLine:   end + 1,
+				Signature: cleanSignature(trim),
+				Doc:       leadingCommentDoc(lines, i, "#"),
+				Exported:  true,
+				IsTest:    node.IsTest,
+				TokenEst:  scanner.EstimateTokens(body),
+			})
+			continue
+		}
+		if m := reExTest.FindStringSubmatch(line); m != nil {
+			defIndent := len(m[1])
+			rawName := strings.ReplaceAll(m[2], " ", "_")
+			name := "test_" + rawName
+			end := findRubyEnd(lines, i, defIndent)
+			body := sliceLines(lines, i+1, end+1)
+			branches, calls := scanBranchesAndCalls(body, name)
+			node.Symbols = append(node.Symbols, model.Symbol{
+				ID:        makeSymbolID(node.Path, currentMod, name, i+1),
+				Name:      name,
+				Kind:      model.KindFunc,
+				Receiver:  currentMod,
+				File:      node.Path,
+				Lang:      "elixir",
+				StartLine: i + 1,
+				EndLine:   end + 1,
+				Signature: cleanSignature(trim),
+				Branches:  branches,
+				Exported:  false,
+				IsTest:    true,
+				Calls:     calls,
+				TokenEst:  scanner.EstimateTokens(body),
+			})
+			continue
+		}
+		if m := reExDef.FindStringSubmatch(line); m != nil {
+			defIndent := len(m[1])
+			kw := m[2]
+			name := m[3]
+			end := i
+			if !strings.Contains(trim, ", do:") {
+				end = findRubyEnd(lines, i, defIndent)
+			}
+			kind := model.KindFunc
+			recv := ""
+			if currentMod != "" && defIndent > modIndent {
+				kind = model.KindMethod
+				recv = currentMod
+			}
+			body := sliceLines(lines, i+1, end+1)
+			branches, calls := scanBranchesAndCalls(body, name)
+			node.Symbols = append(node.Symbols, model.Symbol{
+				ID:        makeSymbolID(node.Path, recv, name, i+1),
+				Name:      name,
+				Kind:      kind,
+				Receiver:  recv,
+				File:      node.Path,
+				Lang:      "elixir",
+				StartLine: i + 1,
+				EndLine:   end + 1,
+				Signature: cleanSignature(trim),
+				Doc:       leadingCommentDoc(lines, i, "#"),
+				Branches:  branches,
+				Exported:  kw != "defp",
+				IsTest:    node.IsTest,
+				Calls:     calls,
+				TokenEst:  scanner.EstimateTokens(body),
+			})
+		}
+	}
+}
+
+func parseZig(node *model.FileNode, lines []string) {
+	braceDepth := 0
+	currentType := ""
+	typeDepth := 0
+
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
+		trim := strings.TrimSpace(line)
+
+		if m := reZigImport.FindStringSubmatch(line); m != nil {
+			node.Imports = append(node.Imports, m[1])
+		}
+
+		if m := reZigType.FindStringSubmatch(line); m != nil {
+			exported := strings.TrimSpace(m[1]) != ""
+			name := m[2]
+			kw := m[3]
+			end := findBraceBlockEnd(lines, i)
+			body := sliceLines(lines, i+1, end+1)
+			kind := model.KindStruct
+			if kw == "enum" || kw == "union" {
+				kind = model.KindType
+			}
+			node.Symbols = append(node.Symbols, model.Symbol{
+				ID:        makeSymbolID(node.Path, "", name, i+1),
+				Name:      name,
+				Kind:      kind,
+				File:      node.Path,
+				Lang:      "zig",
+				StartLine: i + 1,
+				EndLine:   end + 1,
+				Signature: cleanSignature(trim),
+				Doc:       leadingCommentDoc(lines, i, "//"),
+				Exported:  exported,
+				IsTest:    node.IsTest,
+				TokenEst:  scanner.EstimateTokens(body),
+			})
+			if strings.Contains(line, "{") {
+				currentType = name
+				typeDepth = braceDepth + 1
+			}
+		} else if m := reZigTest.FindStringSubmatch(line); m != nil {
+			name := "test_" + strings.ReplaceAll(m[1], " ", "_")
+			end := findBraceBlockEnd(lines, i)
+			body := sliceLines(lines, i+1, end+1)
+			branches, calls := scanBranchesAndCalls(body, name)
+			node.Symbols = append(node.Symbols, model.Symbol{
+				ID:        makeSymbolID(node.Path, "", name, i+1),
+				Name:      name,
+				Kind:      model.KindFunc,
+				File:      node.Path,
+				Lang:      "zig",
+				StartLine: i + 1,
+				EndLine:   end + 1,
+				Signature: cleanSignature(trim),
+				Branches:  branches,
+				Exported:  false,
+				IsTest:    true,
+				Calls:     calls,
+				TokenEst:  scanner.EstimateTokens(body),
+			})
+		} else if m := reZigFn.FindStringSubmatch(line); m != nil {
+			exported := strings.TrimSpace(m[1]) != ""
+			name := m[2]
+			end := findBraceBlockEnd(lines, i)
+			kind := model.KindFunc
+			recv := ""
+			if currentType != "" && braceDepth >= typeDepth {
+				kind = model.KindMethod
+				recv = currentType
+			}
+			body := sliceLines(lines, i+1, end+1)
+			branches, calls := scanBranchesAndCalls(body, name)
+			node.Symbols = append(node.Symbols, model.Symbol{
+				ID:        makeSymbolID(node.Path, recv, name, i+1),
+				Name:      name,
+				Kind:      kind,
+				Receiver:  recv,
+				File:      node.Path,
+				Lang:      "zig",
+				StartLine: i + 1,
+				EndLine:   end + 1,
+				Signature: cleanSignature(trim),
+				Doc:       leadingCommentDoc(lines, i, "//"),
+				Branches:  branches,
+				Exported:  exported,
+				IsTest:    node.IsTest,
+				Calls:     calls,
+				TokenEst:  scanner.EstimateTokens(body),
+			})
+		}
+
+		braceDepth += netBraces(line)
+		if braceDepth < 0 {
+			braceDepth = 0
+		}
+		if currentType != "" && braceDepth < typeDepth {
+			currentType = ""
+		}
+	}
 }

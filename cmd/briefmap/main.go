@@ -21,7 +21,7 @@ import (
 )
 
 var (
-	version = "v1.1.0"
+	version = "v1.2.0"
 	commit  = "dev"
 )
 
@@ -77,7 +77,7 @@ Usage:
   briefmap slice <query|symbol|file:line> [--dir .] [--budget 4000] [--format md|xml|json] [--no-cache]
   briefmap diff [git-ref]                 [--dir .] [--staged] [--budget 4000] [--format md|xml|json]
   briefmap trace [file|-]                 [--dir .] [--budget 4000] [--format md|xml|json]
-  briefmap impact [git-ref]               [--dir .] [--staged] [--symbol NAME] [--depth 2] [--fail-on-uncovered] [--json]
+  briefmap impact [git-ref]               [--dir .] [--staged] [--symbol NAME] [--depth 2] [--fail-on-uncovered] [--mermaid] [--json]
   briefmap map                            [--dir .] [--budget 2000] [--json] [--no-cache]
   briefmap hook [session-start]           [--dir .] [--budget 1500] [--json-hook]
   briefmap cache [stats|clear]            [--dir .]
@@ -294,6 +294,7 @@ func runImpact(args []string) error {
 	symbol := fs.String("symbol", "", "analyze a specific symbol name")
 	depth := fs.Int("depth", 2, "caller traversal depth")
 	failUncov := fs.Bool("fail-on-uncovered", false, "exit 1 if changed complex logic has no test coverage")
+	asMermaid := fs.Bool("mermaid", false, "output Mermaid flowchart TD diagram")
 	asJSON := fs.Bool("json", false, "output JSON")
 	reordered := reorderFlags(args, map[string]bool{"dir": true, "symbol": true, "depth": true})
 	if err := fs.Parse(reordered); err != nil {
@@ -325,7 +326,9 @@ func runImpact(args []string) error {
 	}
 
 	rep := g.Impact(seedIDs, *depth)
-	if *asJSON {
+	if *asMermaid {
+		fmt.Print(slice.RenderImpactMermaid(rep))
+	} else if *asJSON {
 		raw, _ := json.MarshalIndent(rep, "", "  ")
 		fmt.Println(string(raw))
 	} else {
@@ -602,6 +605,33 @@ class Router {
   end
 end
 `,
+		"lib/billing.ex": `defmodule Billing do
+  def authorize(amount) do
+    if amount <= 0 do
+      false
+    else
+      settle(amount)
+    end
+  end
+
+  defp settle(amount) do
+    amount > 0
+  end
+end
+`,
+		"src/parser.zig": `const std = @import("std");
+
+pub fn parseHeader(buf: []const u8) bool {
+    if (buf.len < 4) {
+        return false;
+    }
+    return checkMagic(buf);
+}
+
+fn checkMagic(buf: []const u8) bool {
+    return buf[0] == 'Z';
+}
+`,
 	}
 
 	for rel, content := range files {
@@ -618,8 +648,8 @@ end
 	if err != nil {
 		return err
 	}
-	if g.Index.TotalFiles != 9 {
-		return fmt.Errorf("expected 9 files, got %d", g.Index.TotalFiles)
+	if g.Index.TotalFiles != 11 {
+		return fmt.Errorf("expected 11 files, got %d", g.Index.TotalFiles)
 	}
 	// Verify warm incremental cache reload preserves symbols and raw lines.
 	gWarm, err := graph.BuildWithOptions(tmp, true)
@@ -658,6 +688,17 @@ end
 	if len(imp.Uncovered) != 1 {
 		return fmt.Errorf("expected charge_invoice flagged as uncovered complex symbol, got %d", len(imp.Uncovered))
 	}
+	mmd := slice.RenderImpactMermaid(imp)
+	if !strings.Contains(mmd, "flowchart TD") || !strings.Contains(mmd, "charge_invoice") {
+		return fmt.Errorf("mermaid impact output invalid: %s", mmd)
+	}
+	if len(g.SymbolsByNm["authorize"]) == 0 || len(g.SymbolsByNm["parseHeader"]) == 0 {
+		return fmt.Errorf("expected Elixir authorize and Zig parseHeader symbols")
+	}
+	ezFrames := g.ParseTrace("lib/billing.ex:3: Billing.authorize/1\nsrc/parser.zig:5:9: 0x100 in parseHeader\n")
+	if len(ezFrames) != 2 {
+		return fmt.Errorf("expected 2 Elixir+Zig trace frames, got %d", len(ezFrames))
+	}
 
 	// Verify MCP JSON-RPC round-trip.
 	var out bytes.Buffer
@@ -671,6 +712,6 @@ end
 		return fmt.Errorf("mcp output missing expected tools/symbols")
 	}
 
-	fmt.Printf("briefmap test: PASS (9 polyglot files incl. Java/Kotlin/Ruby, incremental cache, diff slicer, Go+JVM trace, impact uncovered-branch, MCP round-trip)\n")
+	fmt.Printf("briefmap test: PASS (11 polyglot files incl. Elixir/Zig/Java/Kotlin/Ruby, incremental cache, diff slicer, Mermaid impact, trace, MCP round-trip)\n")
 	return nil
 }

@@ -78,6 +78,10 @@ func DetectLang(relPath string) string {
 		return "ruby"
 	case ".php":
 		return "php"
+	case ".ex", ".exs":
+		return "elixir"
+	case ".zig":
+		return "zig"
 	default:
 		return ""
 	}
@@ -113,6 +117,10 @@ func IsTestFile(relPath, lang string) bool {
 		return strings.HasSuffix(base, "_spec.rb") || strings.HasSuffix(base, "_test.rb")
 	case "php":
 		return strings.HasSuffix(base, "test.php")
+	case "elixir":
+		return strings.HasSuffix(base, "_test.exs")
+	case "zig":
+		return strings.HasSuffix(base, "_test.zig") || strings.HasPrefix(base, "test_")
 	default:
 		return false
 	}
@@ -378,6 +386,21 @@ func PairTests(paths []string) map[string][]string {
 			candidates = append(candidates,
 				"tests/"+stem+"Test.php",
 				joinSlash(dir, stem+"Test.php"),
+			)
+		case "elixir":
+			testDir := strings.Replace(dir, "lib/", "test/", 1)
+			if dir == "lib" {
+				testDir = "test"
+			}
+			candidates = append(candidates,
+				joinSlash(testDir, stem+"_test.exs"),
+				"test/"+stem+"_test.exs",
+				joinSlash(dir, stem+"_test.exs"),
+			)
+		case "zig":
+			candidates = append(candidates,
+				joinSlash(dir, stem+"_test.zig"),
+				"tests/"+stem+"_test.zig",
 			)
 		}
 		seen := make(map[string]bool)
